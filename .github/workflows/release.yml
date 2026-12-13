@@ -1,4 +1,4 @@
-name: Auto Release KerbaLink
+name: Smart Auto Release
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Версия релиза (например, v0.1.0)'
+        description: 'Тег новой версии (например, v0.1.0)'
         required: true
         default: 'v0.1.0'
 
@@ -19,8 +19,10 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout full git history
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Determine Release Tag
         id: tag
@@ -52,39 +54,82 @@ jobs:
           Copy-Item "bin/Release/net472/KerbaLink.dll" -Destination "Release/GameData/KerbaLink/Plugins/"
           Copy-Item "GameData/KerbaLink/*" -Destination "Release/GameData/KerbaLink/" -Recurse -Force
           Compress-Archive -Path "Release/GameData" -DestinationPath $zipName
-          echo "zip_name=$zipName" >> $env:GITHUB_OUTPUT
 
-      - name: Generate Changelog
-        id: changelog
+      - name: Build Dynamic Changelog from Commits
         shell: pwsh
         run: |
           $ver = "${{ steps.tag.outputs.version }}"
-          $body = @"
-          ## 🚀 KerbaLink $ver — Орбитальный интернет и соцсети для KSP
+          $allTags = git tag --sort=-creatordate | Where-Object { $_ -ne $ver }
+          $prevTag = $allTags | Select-Object -First 1
 
-          > **Полноценный спутниковый интернет, смартфон в полёте, орбитальная фотосъёмка и социальная сеть KerbaGram без единого стороннего мода.**
+          if ($prevTag) {
+            $rawCommits = git log "$prevTag..HEAD" --pretty=format:"%s"
+            $compareInfo = "Сравнение изменений с предыдущей версией ``$prevTag``"
+          } else {
+            $rawCommits = git log --pretty=format:"%s"
+            $compareInfo = "Первый публичный релиз проекта"
+          }
 
-          ### ✨ Что нового в этой версии
-          * 📱 **Смартфон KerbaLink OS:** современный интерфейс с управлением мышкой, динамическим островом, перетаскиванием по экрану и быстрым вызовом (кнопка на панели или клавиша `P`).
-          * 🛰️ **Спутниковый интернет (5G / 4G / Deep-Net):** реальный расчёт пинга (по скорости света) и проверка прямой видимости между вашим кораблём, спутниками-ретрансляторами и ЦУП на Кербине.
-          * 📡 **Новая деталь — Спутниковый интернет-шлюз KerbaLink X1:** компактная орбитальная антенна-ретранслятор во вкладке *Связь*.
-          * 📸 **Орбитальная камера и Галерея:** делайте снимки Кербина и космоса прямо из телефона в один клик.
-          * 🌐 **Соцсеть KerbaGram:** публикуйте снимки с орбиты (работает только при активном спутниковом интернете!) и получайте автоматические лайки и комментарии от Джебедайи, Валентины, Билла и Боба.
-          * 💬 **Мессенджер K-Chat:** подготовлен раздел под будущие обновления (*В разработке*).
+          $features = @()
+          $fixes = @()
+          $other = @()
 
-          ### 📦 Установка
-          1. Скачайте архив ``KerbaLink-$ver.zip`` ниже.
-          2. Распакуйте папку ``GameData`` в корневую директорию **Kerbal Space Program** (с заменой/слиянием папок).
-          3. Запускайте игру — дополнительные зависимости (ModuleManager и др.) **не требуются**.
-          "@
-          $body | Out-File -FilePath "CHANGELOG_RELEASE.md" -Encoding utf8
+          foreach ($line in $rawCommits) {
+            if ([string]::IsNullOrWhiteSpace($line)) { continue }
+            if ($line -match "^Merge ") { continue }
 
-      - name: Create GitHub Release
+            if ($line -match "^(feat|add)(\(.*\))?:\s*(.+)") {
+              $features += "* ✨ $($matches[3])"
+            } elseif ($line -match "^(fix|bug)(\(.*\))?:\s*(.+)") {
+              $fixes += "* 🛠️ $($matches[3])"
+            } else {
+              $clean = $line -replace "^(chore|refactor|docs|style)(\(.*\))?:\s*", ""
+              $other += "* 🔹 $clean"
+            }
+          }
+
+          $changelog = @()
+          $changelog += "## 🚀 KerbaLink $ver"
+          $changelog += "> *$compareInfo*"
+          $changelog += ""
+
+          if ($features.Count -gt 0) {
+            $changelog += "### 🆕 Добавлено"
+            $changelog += $features
+            $changelog += ""
+          }
+
+          if ($fixes.Count -gt 0) {
+            $changelog += "### 🔧 Исправлено"
+            $changelog += $fixes
+            $changelog += ""
+          }
+
+          if ($other.Count -gt 0) {
+            $changelog += "### 📦 Прочие изменения"
+            $changelog += $other
+            $changelog += ""
+          }
+
+          if ($features.Count -eq 0 -and $fixes.Count -eq 0 -and $other.Count -eq 0) {
+            $changelog += "* 🔹 Сборка релиза $ver"
+            $changelog += ""
+          }
+
+          $changelog += "---"
+          $changelog += "### 📥 Как установить"
+          $changelog += "1. Скачайте архив **KerbaLink-$ver.zip** из раздела *Assets* ниже."
+          $changelog += "2. Распакуйте папку ``GameData`` в корневую папку **Kerbal Space Program**."
+          $changelog += "3. Дополнительные моды и библиотеки не требуются."
+
+          $changelog -join "`n" | Out-File -FilePath "RELEASE_NOTES.md" -Encoding utf8
+
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.version }}
-          name: "KerbaLink ${{ steps.tag.outputs.version }} (Русская версия)"
-          body_path: CHANGELOG_RELEASE.md
+          name: "KerbaLink ${{ steps.tag.outputs.version }}"
+          body_path: RELEASE_NOTES.md
           draft: false
           prerelease: false
           files: |
