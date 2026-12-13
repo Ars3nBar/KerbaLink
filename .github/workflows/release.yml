@@ -1,0 +1,91 @@
+name: Auto Release KerbaLink
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Версия релиза (например, v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine Release Tag
+        id: tag
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $ver = "${{ github.event.inputs.version }}"
+          } else {
+            $ver = "${{ github.ref_name }}"
+          }
+          echo "version=$ver" >> $env:GITHUB_OUTPUT
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore KerbaLink.csproj
+
+      - name: Build DLL
+        run: dotnet build KerbaLink.csproj -c Release
+
+      - name: Package Mod Archive
+        shell: pwsh
+        run: |
+          $zipName = "KerbaLink-${{ steps.tag.outputs.version }}.zip"
+          New-Item -ItemType Directory -Force -Path "Release/GameData/KerbaLink/Plugins"
+          Copy-Item "bin/Release/net472/KerbaLink.dll" -Destination "Release/GameData/KerbaLink/Plugins/"
+          Copy-Item "GameData/KerbaLink/*" -Destination "Release/GameData/KerbaLink/" -Recurse -Force
+          Compress-Archive -Path "Release/GameData" -DestinationPath $zipName
+          echo "zip_name=$zipName" >> $env:GITHUB_OUTPUT
+
+      - name: Generate Changelog
+        id: changelog
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.tag.outputs.version }}"
+          $body = @"
+          ## 🚀 KerbaLink $ver — Орбитальный интернет и соцсети для KSP
+
+          > **Полноценный спутниковый интернет, смартфон в полёте, орбитальная фотосъёмка и социальная сеть KerbaGram без единого стороннего мода.**
+
+          ### ✨ Что нового в этой версии
+          * 📱 **Смартфон KerbaLink OS:** современный интерфейс с управлением мышкой, динамическим островом, перетаскиванием по экрану и быстрым вызовом (кнопка на панели или клавиша `P`).
+          * 🛰️ **Спутниковый интернет (5G / 4G / Deep-Net):** реальный расчёт пинга (по скорости света) и проверка прямой видимости между вашим кораблём, спутниками-ретрансляторами и ЦУП на Кербине.
+          * 📡 **Новая деталь — Спутниковый интернет-шлюз KerbaLink X1:** компактная орбитальная антенна-ретранслятор во вкладке *Связь*.
+          * 📸 **Орбитальная камера и Галерея:** делайте снимки Кербина и космоса прямо из телефона в один клик.
+          * 🌐 **Соцсеть KerbaGram:** публикуйте снимки с орбиты (работает только при активном спутниковом интернете!) и получайте автоматические лайки и комментарии от Джебедайи, Валентины, Билла и Боба.
+          * 💬 **Мессенджер K-Chat:** подготовлен раздел под будущие обновления (*В разработке*).
+
+          ### 📦 Установка
+          1. Скачайте архив ``KerbaLink-$ver.zip`` ниже.
+          2. Распакуйте папку ``GameData`` в корневую директорию **Kerbal Space Program** (с заменой/слиянием папок).
+          3. Запускайте игру — дополнительные зависимости (ModuleManager и др.) **не требуются**.
+          "@
+          $body | Out-File -FilePath "CHANGELOG_RELEASE.md" -Encoding utf8
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.version }}
+          name: "KerbaLink ${{ steps.tag.outputs.version }} (Русская версия)"
+          body_path: CHANGELOG_RELEASE.md
+          draft: false
+          prerelease: false
+          files: |
+            KerbaLink-${{ steps.tag.outputs.version }}.zip
