@@ -8,6 +8,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="KSP.GameLibs" Version="1.12.5.3190" />
+    <PackageReference Include="KSPBuildTools" Version="1.1.0" />
   </ItemGroup>
 </Project>
