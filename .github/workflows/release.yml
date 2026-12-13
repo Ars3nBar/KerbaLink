@@ -41,7 +41,7 @@ jobs:
           dotnet-version: '8.0.x'
 
       - name: Install KSP Dependencies
-        uses: KSPModdingLibs/KSPBuildTools/actions/install-dependencies@main
+        uses: KSPModdingLibs/KSPBuildTools/install-dependencies@main
         with:
           ksp-zip-url: 'https://github.com/KSPModdingLibs/KSPLibs/raw/main/KSP-1.12.5.zip'
 
@@ -50,7 +50,6 @@ jobs:
 
       - name: Build DLL
         run: dotnet build KerbaLink.csproj -c Release
-
 
       - name: Package Mod Archive
         shell: pwsh
