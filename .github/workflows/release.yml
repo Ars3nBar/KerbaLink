@@ -1,15 +1,12 @@
 name: Smart Auto Release
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
-      version:
-        description: 'Тег новой версии (например, v0.1.0)'
-        required: true
-        default: 'v0.1.0'
+      override_version:
+        description: 'Указать версию вручную (оставь пустым для авто-определения)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -24,52 +21,16 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Determine Release Tag
-        id: tag
+      - name: Auto Calculate Next Version & Changelog
+        id: release_meta
         shell: pwsh
         run: |
-          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
-            $ver = "${{ github.event.inputs.version }}"
-          } else {
-            $ver = "${{ github.ref_name }}"
-          }
-          echo "version=$ver" >> $env:GITHUB_OUTPUT
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
-
-      - name: Install KSP Dependencies
-        uses: KSPModdingLibs/KSPBuildTools/install-dependencies@main
-        with:
-          ksp-zip-url: 'https://github.com/KSPModdingLibs/KSPLibs/raw/main/KSP-1.12.5.zip'
-
-      - name: Restore dependencies
-        run: dotnet restore KerbaLink.csproj
-
-      - name: Build DLL
-        run: dotnet build KerbaLink.csproj -c Release
-
-      - name: Package Mod Archive
-        shell: pwsh
-        run: |
-          $zipName = "KerbaLink-${{ steps.tag.outputs.version }}.zip"
-          New-Item -ItemType Directory -Force -Path "Release/GameData/KerbaLink/Plugins"
-          Copy-Item "bin/Release/net472/KerbaLink.dll" -Destination "Release/GameData/KerbaLink/Plugins/"
-          Copy-Item "GameData/KerbaLink/*" -Destination "Release/GameData/KerbaLink/" -Recurse -Force
-          Compress-Archive -Path "Release/GameData" -DestinationPath $zipName
-
-      - name: Build Dynamic Changelog from Commits
-        shell: pwsh
-        run: |
-          $ver = "${{ steps.tag.outputs.version }}"
-          $allTags = git tag --sort=-creatordate | Where-Object { $_ -ne $ver }
-          $prevTag = $allTags | Select-Object -First 1
+          $manualVer = "${{ github.event.inputs.override_version }}".Trim()
+          $prevTag = git tag --sort=-v:refname | Select-Object -First 1
 
           if ($prevTag) {
             $rawCommits = git log "$prevTag..HEAD" --pretty=format:"%s"
-            $compareInfo = "Сравнение изменений с предыдущей версией ``$prevTag``"
+            $compareInfo = "Изменения по сравнению с ``$prevTag``"
           } else {
             $rawCommits = git log --pretty=format:"%s"
             $compareInfo = "Первый публичный релиз проекта"
@@ -78,12 +39,18 @@ jobs:
           $features = @()
           $fixes = @()
           $other = @()
+          $hasMajor = $false
+          $hasMinor = $false
 
           foreach ($line in $rawCommits) {
             if ([string]::IsNullOrWhiteSpace($line)) { continue }
             if ($line -match "^Merge ") { continue }
 
-            if ($line -match "^(feat|add)(\(.*\))?:\s*(.+)") {
+            if ($line -match "^(major|breaking)(\(.*\))?:\s*(.+)" -or $line -match "^[a-z]+!:\s*(.+)") {
+              $hasMajor = $true
+              $features += "* 💥 $($matches[$matches.Count - 1])"
+            } elseif ($line -match "^(feat|add)(\(.*\))?:\s*(.+)") {
+              $hasMinor = $true
               $features += "* ✨ $($matches[3])"
             } elseif ($line -match "^(fix|bug)(\(.*\))?:\s*(.+)") {
               $fixes += "* 🛠️ $($matches[3])"
@@ -93,8 +60,34 @@ jobs:
             }
           }
 
+          if (-not [string]::IsNullOrWhiteSpace($manualVer)) {
+            $nextVer = if ($manualVer.StartsWith("v")) { $manualVer } else { "v$manualVer" }
+          } elseif (-not $prevTag) {
+            $nextVer = "v0.1.0"
+          } else {
+            $cleanTag = $prevTag.TrimStart('v')
+            $parts = $cleanTag.Split('.')
+            $major = [int]$parts[0]
+            $minor = if ($parts.Count -gt 1) { [int]$parts[1] } else { 0 }
+            $patch = if ($parts.Count -gt 2) { [int]$parts[2] } else { 0 }
+
+            if ($hasMajor) {
+              $major++
+              $minor = 0
+              $patch = 0
+            } elseif ($hasMinor) {
+              $minor++
+              $patch = 0
+            } else {
+              $patch++
+            }
+            $nextVer = "v$major.$minor.$patch"
+          }
+
+          echo "version=$nextVer" >> $env:GITHUB_OUTPUT
+
           $changelog = @()
-          $changelog += "## 🚀 KerbaLink $ver"
+          $changelog += "## 🚀 KerbaLink $nextVer"
           $changelog += "> *$compareInfo*"
           $changelog += ""
 
@@ -117,25 +110,42 @@ jobs:
           }
 
           if ($features.Count -eq 0 -and $fixes.Count -eq 0 -and $other.Count -eq 0) {
-            $changelog += "* 🔹 Сборка релиза $ver"
+            $changelog += "* 🔹 Плановая сборка версии $nextVer"
             $changelog += ""
           }
 
           $changelog += "---"
-          $changelog += "### 📥 Как установить"
-          $changelog += "1. Скачайте архив **KerbaLink-$ver.zip** из раздела *Assets* ниже."
+          $changelog += "### 📥 Установка"
+          $changelog += "1. Скачайте архив **KerbaLink-$nextVer.zip** из раздела *Assets* ниже."
           $changelog += "2. Распакуйте папку ``GameData`` в корневую папку **Kerbal Space Program**."
           $changelog += "3. Дополнительные моды и библиотеки не требуются."
 
           $changelog -join "`n" | Out-File -FilePath "RELEASE_NOTES.md" -Encoding utf8
 
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build DLL
+        run: dotnet build KerbaLink.csproj -c Release
+
+      - name: Package Mod Archive
+        shell: pwsh
+        run: |
+          $zipName = "KerbaLink-${{ steps.release_meta.outputs.version }}.zip"
+          New-Item -ItemType Directory -Force -Path "Release/GameData/KerbaLink/Plugins"
+          Copy-Item "bin/Release/net472/KerbaLink.dll" -Destination "Release/GameData/KerbaLink/Plugins/"
+          Copy-Item "GameData/KerbaLink/*" -Destination "Release/GameData/KerbaLink/" -Recurse -Force
+          Compress-Archive -Path "Release/GameData" -DestinationPath $zipName
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.tag.outputs.version }}
-          name: "KerbaLink ${{ steps.tag.outputs.version }}"
+          tag_name: ${{ steps.release_meta.outputs.version }}
+          name: "KerbaLink ${{ steps.release_meta.outputs.version }}"
           body_path: RELEASE_NOTES.md
           draft: false
           prerelease: false
           files: |
-            KerbaLink-${{ steps.tag.outputs.version }}.zip
+            KerbaLink-${{ steps.release_meta.outputs.version }}.zip
