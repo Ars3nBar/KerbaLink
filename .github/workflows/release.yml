@@ -40,10 +40,19 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      - name: Download KSP 1.12.5 Libraries
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "KSP"
+          Invoke-WebRequest -Uri "https://github.com" -OutFile "ksp-libs.zip"
+          Expand-Archive -Path "ksp-libs.zip" -DestinationPath "KSP" -Force
+
       - name: Restore dependencies
         run: dotnet restore KerbaLink.csproj
 
       - name: Build DLL
+        env:
+          KSP_ROOT: ${{ github.workspace }}\KSP
         run: dotnet build KerbaLink.csproj -c Release
 
       - name: Package Mod Archive
