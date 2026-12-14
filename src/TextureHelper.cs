@@ -7,18 +7,6 @@ namespace KerbaLink
     {
         private static readonly Dictionary<string, Texture2D> Cache = new Dictionary<string, Texture2D>();
 
-        public static Texture2D GetSolid(Color color)
-        {
-            string key = $"solid_{color.r:F2}_{color.g:F2}_{color.b:F2}_{color.a:F2}";
-            if (Cache.TryGetValue(key, out var tex) && tex != null) return tex;
-
-            tex = new Texture2D(2, 2, TextureFormat.ARGB32, false);
-            tex.SetPixels(new[] { color, color, color, color });
-            tex.Apply();
-            Cache[key] = tex;
-            return tex;
-        }
-
         public static Texture2D GetRoundedRect(int width, int height, int radius, Color fillColor, Color borderColor, int borderThickness = 0)
         {
             string key = $"rr_{width}_{height}_{radius}_{fillColor}_{borderColor}_{borderThickness}";
@@ -67,9 +55,9 @@ namespace KerbaLink
             tex = new Texture2D(width, height, TextureFormat.ARGB32, false);
             Color[] pixels = new Color[width * height];
 
-            Color top = new Color(0.05f, 0.08f, 0.18f, 0.98f);
-            Color mid = new Color(0.11f, 0.18f, 0.36f, 0.98f);
-            Color bot = new Color(0.04f, 0.25f, 0.32f, 0.98f);
+            Color top = new Color(0.04f, 0.06f, 0.14f, 0.98f);
+            Color mid = new Color(0.09f, 0.14f, 0.30f, 0.98f);
+            Color bot = new Color(0.04f, 0.22f, 0.30f, 0.98f);
 
             for (int y = 0; y < height; y++)
             {
@@ -156,6 +144,24 @@ namespace KerbaLink
                     {
                         if ((r < 18 && r > 14 && dy > 0) || (r < 11 && r > 7 && dy > 0) || r < 4)
                             finalCol = Color.white;
+                    }
+                    else if (symbolType == "ai")
+                    {
+                        if (Mathf.Abs(dx) + Mathf.Abs(dy) < 18 && Mathf.Abs(dx) + Mathf.Abs(dy) > 10)
+                            finalCol = Color.white;
+                        if (r < 5) finalCol = new Color(0.4f, 0.95f, 1f, 1f);
+                    }
+                    else if (symbolType == "news")
+                    {
+                        if (Mathf.Abs(dx) < 16 && Mathf.Abs(dy) < 16) finalCol = Color.white;
+                        if (Mathf.Abs(dx) < 11 && (Mathf.Abs(dy - 7) < 2 || Mathf.Abs(dy) < 2 || Mathf.Abs(dy + 7) < 2))
+                            finalCol = bg1;
+                    }
+                    else if (symbolType == "tiktok")
+                    {
+                        if (Mathf.Abs(dx + 3) < 3 && Mathf.Abs(dy) < 14) finalCol = Color.white;
+                        if (Mathf.Sqrt((dx + 6) * (dx + 6) + (dy + 11) * (dy + 11)) < 7) finalCol = Color.white;
+                        if (dy > 8 && dx > -3 && dx < 12 && dy < 14) finalCol = new Color(0.2f, 0.95f, 0.9f, 1f);
                     }
 
                     pixels[y * size + x] = finalCol;
